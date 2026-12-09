@@ -82,7 +82,7 @@ services:
 
   pgsql:
     container_name: duck-tail-api-postgres
-    image: postgres:16.14-alpine
+    image: postgres:18.6-alpine
     restart: unless-stopped
     # pg_stat_statements: tempo e chamadas de cada consulta (normalizada, com $1…), lido pelo Grafana
     # (Grafana, linha "Consultas" do painel DuckTail — API). Custo pequeno; a extensão é criada pela stack de observabilidade.
