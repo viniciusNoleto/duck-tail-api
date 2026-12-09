@@ -43,7 +43,7 @@ services:
 
   loki:
     container_name: duck-tail-obs-loki
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     restart: unless-stopped
     logging: *default-logging
     command: ["-config.file=/etc/loki/loki.yml"]
