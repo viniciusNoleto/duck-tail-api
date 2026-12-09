@@ -115,7 +115,7 @@ services:
   # Grafo (lugares, cidades, temas, empresas, visitas, roteiros). Browser em http://localhost:7474.
   neo4j:
     container_name: duck-tail-api-neo4j
-    image: neo4j:5.26.33-community
+    image: neo4j:5.26.34-community
     restart: unless-stopped
     environment:
       NEO4J_AUTH: "${NEO4J_USERNAME}/${NEO4J_PASSWORD}"
@@ -142,7 +142,7 @@ services:
   # antes de cada teste; o grafo de desenvolvimento nunca é tocado.
   neo4j-testing:
     container_name: duck-tail-api-neo4j-testing
-    image: neo4j:5.26.33-community
+    image: neo4j:5.26.34-community
     restart: unless-stopped
     environment:
       NEO4J_AUTH: "${NEO4J_USERNAME}/${NEO4J_PASSWORD}"
