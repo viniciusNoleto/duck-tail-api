@@ -1,0 +1,4 @@
+# Busca geral enquanto se digita (sugestões).
+query Search($term: String!) {
+    search(term: $term, limit: 8) { kind id name names { ptBr } subtype context count image }
+}

@@ -22,6 +22,7 @@ The questions the product asks are traversals: "places one or two hops away thro
 - PostgreSQL 16: users, tokens, registration requests.
 - [Pest 5](https://pestphp.com): feature tests against a real Postgres **and** a real Neo4j, architecture tests, multi-process concurrency tests.
 - Docker: nginx + php-fpm + scheduler + Postgres + Neo4j (+ a second Neo4j only for tests, locally).
+- Observability (optional, its own Compose project): Prometheus + Loki + Grafana, Grafana Alloy and exporters for nginx, php-fpm, Postgres and containers; [k6](https://k6.io) load tests that stream into the same Grafana. See [Observability and load tests](#observability-and-load-tests).
 
 ## Quality gates
 
@@ -148,7 +149,10 @@ The **seeder** (`make db-seed`) creates a small sample graph without the importe
 | Itinerary is all or nothing | One `Graph::transaction()` with explicit rollback on any exception | `UserGraphTest` › "writes nothing when one of the places does not exist", `GraphCommandsTest` › "rolls back every write…" |
 | The graph mirrors Postgres users, only after commit, and a graph outage never breaks Postgres | `UserObserver` (`ShouldHandleEventsAfterCommit`), errors logged as `graph.user_sync_failed`; mutations `MERGE` the node; daily `ducktail:sync-users` | `tests/Feature/Graph/UserSyncTest.php` (approve, rename, delete, rollback, Neo4j down, reconcile) |
 | Search input is never a Lucene query; every radius and page size has a ceiling | `lucene_prefix_query()`; `RadiusDTO`/`LimitDTO`/`PageDTO` | `HelpersTest`, `PlaceQueriesTest` |
+| The query log never carries parameters (e-mail, token hash, search terms) | `QueryLog` receives only the statement text (`?`/`$param`) and the time; SQL comes from the `QueryExecuted` event, Cypher from `App\Base\Graph` | `tests/Feature/QueryLogTest.php` (a login's e-mail and password hash are absent from every record; request id on every line; on/off and threshold) |
+| Tests never touch the development Postgres | `TestCase` renames the database to `…_testing` and **purges any connection opened while the app booted** (a provider calling `DB::listen()` opened one with the development name, and `RefreshDatabase` wiped that database) | `tests/Unit/TestDatabaseGuardTest.php` (asks the server for `current_database()`; fails without the purge when a provider opens a connection at boot) |
 | Tests never touch the development graph | `TestCase` switches to `NEO4J_TESTING_URI` and refuses to run if it is missing or equal to `NEO4J_URI` | Every Feature test (the graph is wiped before each one) |
+| The load-test queries follow the schema | Each k6 operation is a `.graphql` file in `tests/Load/queries`, loaded by `tests/Load/main.js` | `tests/Feature/GraphQL/LoadTestQueriesTest.php`: every file validates against the Lighthouse schema and runs without `errors` against the sample graph, with the ids the k6 `setup()` would pick; that `main.js` loads exactly those files is a regex over the script (static) |
 | Errors are translated and never leak internals | `ApiErrorHandler`; Lighthouse `debug = NONE` | `GraphQLErrorsTest` (Neo4j down → `INTERNAL`, logged with request and user ids) |
 | Session security (token rotation, reuse detection, dedupe, rate limits, constant-time login) | Same implementation as white-label-stock-api | `tests/Feature/Auth`, `tests/Concurrency/RefreshSessionConcurrencyTest.php` |
 
@@ -194,6 +198,9 @@ Containers: `duck-tail-api-nginx` (API at `http://localhost:8080`), `-php`, `-sc
 | `make lint` / `make lint-fix` / `make analyse` / `make audit` / `make ci` | Quality gates |
 | `make backup` / `make backup-verify` / `make restore file=…` | Postgres dump / prove it restores / restore it |
 | `make logs` / `make logs-docker` | Laravel log / container output |
+| `make observability-up` / `make observability-down` / `make observability-logs` | Prometheus, Loki, Grafana (`http://localhost:9001`, `GRAFANA_PORT`) and exporters / stop them / their output |
+| `make db-stats-reset` | Zero `pg_stat_statements` (before a load test, to see only its statements) |
+| `make load-test scenario=smoke\|load\|stress\|spike\|soak` | k6 load test against the local API, live in Grafana (`VUS=`, `DURATION=`, `THINK_TIME=` to tune) |
 
 ## Deploy
 
@@ -208,6 +215,37 @@ Same procedure as the white-label-stock-api (Nginx Proxy Manager in front; `dock
 **Migration policy (expand/contract).** Postgres migrations and `GraphSchema` only add. Removals happen in a later release, after no deployed code depends on them.
 
 **Operations.** `/up` checks Postgres and Neo4j (point an external uptime monitor at it). Logs carry `request_id` and `user_id`; graph user-sync failures are `warning` `graph.user_sync_failed`. Scheduled: `auth:prune-tokens` (03:30), `ducktail:sync-users` (04:00). Versions are pinned (images by tag, Actions by SHA, `composer.lock`); Dependabot updates them through CI.
+
+## Observability and load tests
+
+`make observability-up` starts a second Compose project ([`docker-compose.observability.yml`](docker-compose.observability.yml), named `duck-tail-observability`, so the deploy's `--remove-orphans` never touches it) on the API's Docker network. Ports bind to `127.0.0.1` only.
+
+| Piece | What it collects | Where |
+|---|---|---|
+| **Grafana** 13 | One provisioned dashboard, **DuckTail — API** (home), top to bottom: overview, traffic by route/status, SQL and Cypher queries, php-fpm and nginx, Postgres, containers, logs; a collapsed last row has the k6 load-test metrics | `http://localhost:9001` (`GRAFANA_PORT` in `.env`; anonymous read-only locally; admin `admin`/`GRAFANA_ADMIN_PASSWORD`) |
+| **Prometheus** 3 | Scrapes every 5 s; also receives the k6 metrics by remote write | `http://localhost:9090`, 15 days |
+| **Loki** 3 | Output of every `duck-tail-api-*` container and `storage/logs/*.log` (Laravel, with `level`) | Grafana › Explore, 7 days |
+| **Alloy** | Ships those logs and turns each nginx access-log line into a latency histogram by route, status and method (`loki_process_custom_nginx_request_duration_seconds`) | — |
+| **Query log** (`App\Base\Observability\QueryLog`) | Every SQL and Cypher statement the API runs, one JSON line each (`storage/logs/queries-*.log`): text **without parameters**, database, time, `request_id` | Grafana › row *Consultas*; `QUERY_LOG` (default on outside production), `QUERY_LOG_MIN_MS` |
+| Postgres statistics | `pg_stat_statements` (time and calls per normalized statement), read by Grafana as `ducktail_monitor`, a role with `pg_monitor` and **no** table access. No `pg_stat_activity` panel: php-fpm closes its connection at the end of each request, so a snapshot is almost always empty; what each request ran is in the query log | Grafana › row *Consultas*; `make db-stats-reset` zeroes the totals |
+| nginx / php-fpm / Postgres exporters, **cAdvisor** | Connections; pool busy/idle/queue/`max children reached`; connections, TPS, deadlocks; CPU and memory per container | — |
+
+What changed in the API containers to make this possible (both Compose files): nginx logs **one JSON line per request** (`request_id`, `uri`, `status`, `request_time`…) and serves `stub_status` on an internal port (8081, never proxied); php-fpm exposes its pool status (`pm.status_path`, reachable only over FastCGI, since nginx forwards only `*.php`). Postgres starts with `shared_preload_libraries=pg_stat_statements` (both Compose files; the first deploy with it restarts Postgres, inside the maintenance window), and `make observability-up` creates the extension and the `ducktail_monitor` role (`.docker/observability/postgres/monitor.sql`, idempotent). A `request_id` in any log line in Grafana links to every line of the same request: the nginx line, the Laravel logs and each SQL/Cypher statement it ran.
+
+**Load tests** live in [`tests/Load`](tests/Load): `main.js` (k6) with two journeys run together, an anonymous visitor (~80% of virtual users: home → typing in search → results → place page → city page → nearby) and a signed-in user (~20%: profile → recommendations → place with friends and own visit). They only read, so they can run against the local data. The operations are plain `.graphql` files, checked against the schema by the Pest suite.
+
+```bash
+make observability-up
+make load-test                                  # smoke: 3 users, 1 min. Run first.
+make load-test scenario=load                    # 30 users: ramp 1 min, hold 5 min, down 1 min; thresholds p95 < 800 ms, < 1% errors
+make load-test scenario=stress VUS=200          # steps of a third of VUS, 2 min each: where does it break?
+make load-test scenario=spike                   # 5 → 150 users in 10 s and back: does it recover?
+make load-test scenario=soak DURATION=2h        # 20 users for a long time: leaks, connections, disk
+```
+
+The script prints the Grafana link for the run (each run has a `testid` label). The last row of the dashboard, *Teste de carga (k6)* (collapsed; open it), is what k6 saw: users × requests/s, p95 per GraphQL operation, overall latency, failures per operation and status. The rows above show the server in the same window (php-fpm busy × queue, nginx p95, queries, CPU/memory per container). The command fails when a threshold is crossed (k6 exits with `99`; `make` reports it as an error). It refuses to run with `APP_ENV=production`.
+
+Each virtual user sends its own `X-Forwarded-For` address from `198.18.0.0/15` (reserved for benchmarking). The API trusts that header only from private networks, and k6 sits on the API's Docker network, in the same place as the reverse proxy in production. Without it every user would share one IP and the test would measure the per-IP rate limits (GraphQL 1,200/min, login 20/min), not the API. Per-user limits still apply: with `THINK_TIME=0` each virtual user goes past 240 requests/min and the failures panel fills with `429`, which is the limiter working, not the API failing.
 
 ## Try it
 
@@ -243,6 +281,7 @@ gql '{"query":"mutation { markVisited(placeId: \"'"$(id seed-matriz-santo-antoni
 - **Places and companies are read-only through the API.** Curation (companies, curated relations, themes) is done by seeder/commands; an admin GraphQL surface is future work.
 - **Itineraries cannot be edited or deleted yet**, only created.
 - **No transactional e-mail** (hence registration approval by an admin and the 409 on a taken e-mail).
+- **Observability has gaps, on purpose for now.** Neo4j Community exports no metrics (that is an Enterprise feature): Grafana shows only the Neo4j container's CPU and memory, and graph latency is visible only inside the `/graphql` latency. Request metrics come from the nginx access log through Alloy, so they restart from zero when Alloy restarts (`rate()` absorbs that) and lag a few seconds. k6 sends percentiles already computed per 5 s window, so the dashboard shows the worst p95 per window, not a p95 over the whole run (the end-of-run summary has that). The k6 remote-write output is deprecated in k6 2.x and goes away in 3.0 (the image is pinned at 2.4.0); moving to k6 3 means switching to its OpenTelemetry output and renaming the metrics in the load-test dashboard. The query log writes one line per statement: on by default only outside production, where a load test makes it hundreds of lines per second (a few percent of latency); in production turn it on with a threshold (`QUERY_LOG=true QUERY_LOG_MIN_MS=100`). No alert rules yet: next step is Grafana alerting on 5xx rate and php-fpm queue, to the same webhook as the logs.
 - **Personal data:** the graph stores only user id and name; deleting the user deletes the node, visits and itineraries. There is no export flow (LGPD) yet.
 
 ## Contributing

@@ -1,0 +1,52 @@
+# Fontes de dados com uid fixo: os painéis em ../../dashboards apontam para estes uids.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # O `request_id` de uma linha vira link para todas as linhas da mesma requisição (nginx e Laravel).
+      derivedFields:
+        - name: request_id
+          matcherRegex: '"request_id":"([0-9a-zA-Z._-]+)"'
+          url: '{container=~"duck-tail-api-.+"} |= "$${__value.raw}"'
+          datasourceUid: loki
+        # O mesmo link nas linhas do log de consultas já parseadas com `| json` (linha "Consultas" do painel).
+        - name: request_id
+          matcherType: label
+          matcherRegex: extra_request_id
+          url: '{container=~"duck-tail-api-.+"} |= "$${__value.raw}"'
+          datasourceUid: loki
+
+  # Estatísticas do Postgres (pg_stat_activity, pg_stat_statements) pelo papel `ducktail_monitor`, que não lê
+  # nenhuma tabela da aplicação (.docker/observability/postgres/monitor.sql).
+  - name: PostgreSQL
+    uid: postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: duck-tail-api-postgres:5432
+    user: ducktail_monitor
+    editable: false
+    jsonData:
+      database: $DB_DATABASE
+      sslmode: disable
+      postgresVersion: 1600
+      maxOpenConns: 2
+      maxIdleConns: 1
+    secureJsonData:
+      password: $POSTGRES_MONITOR_PASSWORD

@@ -1,0 +1,9 @@
+# setup() do k6: ids reais do grafo para as jornadas (cidades, seus lugares e categorias). Pelas cidades, e
+# não por `featuredPlaces`, porque esse só traz lugares com foto (o grafo de exemplo do seeder não tem).
+query Discover {
+    locations(kind: "city", limit: 30) {
+        id
+        places(first: 20) { edges { node { id name latitude longitude } } }
+    }
+    categories(limit: 24) { id }
+}

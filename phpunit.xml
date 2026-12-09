@@ -27,6 +27,8 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <!-- Os testes fixam "hoje" em UTC; os de fuso trocam `app.business_timezone` explicitamente. -->
         <env name="BUSINESS_TIMEZONE" value="UTC"/>
+        <!-- Sem log de consultas na suíte (arquivo em storage/logs a cada teste); o QueryLogTest liga. -->
+        <env name="QUERY_LOG" value="false"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
         <env name="DB_CONNECTION" value="pgsql"/>

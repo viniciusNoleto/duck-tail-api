@@ -1,0 +1,4 @@
+# "Quem visitou o que você visitou também visitou…" (requer sessão).
+query Recommendations {
+    recommendations(limit: 10) { id name image location { name } }
+}

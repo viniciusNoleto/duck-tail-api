@@ -1,0 +1,7 @@
+# Resultado da busca de lugares (Lucene no índice `place_search`).
+query SearchPlaces($term: String, $first: Int) {
+    searchPlaces(term: $term, first: $first) {
+        edges { cursor node { id name image location { name } } }
+        pageInfo { hasNextPage endCursor }
+    }
+}

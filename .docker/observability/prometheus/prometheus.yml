@@ -1,0 +1,39 @@
+# Alvos da stack de observabilidade (docker-compose.observability.yml). Coleta a cada 5 s: num teste de
+# carga de poucos minutos, 15 s apagaria os picos. As métricas do k6 chegam por remote write, não daqui.
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Taxa, status e latência por rota: histograma tirado do access log JSON do nginx pelo Alloy
+  # (`loki_process_custom_nginx_request_duration_seconds_*`), mais as métricas do próprio Alloy.
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]
+
+  - job_name: nginx
+    static_configs:
+      - targets: ["nginx-exporter:9113"]
+
+  - job_name: php-fpm
+    static_configs:
+      - targets: ["php-fpm-exporter:9253"]
+
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+    # Só os containers deste projeto (API e observabilidade) e as séries agregadas sem `name`: o host pode
+    # ter outros containers.
+    metric_relabel_configs:
+      - source_labels: [name]
+        regex: "(duck-tail-.*)?"
+        action: keep

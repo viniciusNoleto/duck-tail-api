@@ -5,9 +5,11 @@ namespace App\Providers;
 use App\Base\Database\ConcurrencyErrorDetector;
 use App\Base\Graph\Graph;
 use App\Base\GraphQL\ResolverProvider;
+use App\Base\Observability\QueryLog;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Database\ConcurrencyErrorDetector as ConcurrencyErrorDetectorContract;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +50,11 @@ class AppServiceProvider extends ServiceProvider {
         // N+1 vira exceção fora de produção: relação usada sem `with()`/`load()` quebra o teste que passa
         // por ela. Em produção só seria uma consulta a mais, então não derruba a requisição.
         Model::preventLazyLoading(!$this->app->isProduction());
+
+        // SQL no log de consultas (o Cypher é medido em `App\Base\Graph`). Sem os bindings: `QueryLog`.
+        // Pelo evento, nunca `DB::listen()`: ele é repassado à conexão padrão e a abre aqui, no boot, antes
+        // de o `TestCase` trocar o banco para `_testing` (o `RefreshDatabase` apagaria o de desenvolvimento).
+        Event::listen(QueryExecuted::class, fn(QueryExecuted $query) => QueryLog::record('postgres', $query->sql, $query->time));
 
         // `/up` só responde 200 se o Postgres **e** o Neo4j responderem: o healthcheck do container e o
         // monitoramento enxergam "php no ar, banco fora".

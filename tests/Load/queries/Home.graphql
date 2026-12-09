@@ -1,0 +1,5 @@
+# Página inicial do web: categorias e lugares em destaque.
+query Home {
+    categories(limit: 12) { id name names { ptBr esMx enUs } icon image placeCount }
+    featuredPlaces(limit: 12) { id name image rating ratingCount location { id name } }
+}

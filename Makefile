@@ -188,3 +188,32 @@ deploy: ## Atualiza um servidor já instalado (manutenção → backup → códi
 
 up-app: ## Tira a API do modo manutenção (sem deploy)
 	@$(PHP) php artisan up
+
+# Observabilidade (docker-compose.observability.yml: Prometheus, Loki, Grafana, Alloy e exporters) e teste de
+# carga (k6, tests/Load). A stack entra na rede da API, então a API sobe primeiro.
+OBSERVABILITY_COMPOSE_FILE ?= docker-compose.observability.yml
+OBS := docker compose -f $(OBSERVABILITY_COMPOSE_FILE)
+GRAFANA_PORT := $(or $(GRAFANA_PORT),9001)
+# Vazio no .env também cai no padrão (`?=` só valeria se a variável não existisse).
+LOAD_USER_EMAIL := $(or $(LOAD_USER_EMAIL),ana@ducktail.local)
+LOAD_USER_PASSWORD := $(or $(LOAD_USER_PASSWORD),$(SEED_DEMO_PASSWORD))
+scenario ?= smoke
+export APP_ENV GRAFANA_PORT OBSERVABILITY_COMPOSE_FILE LOAD_USER_EMAIL LOAD_USER_PASSWORD VUS DURATION THINK_TIME
+
+observability-up: ## Sobe a API e a stack de observabilidade (Grafana na porta GRAFANA_PORT do .env, 9001; Prometheus em http://localhost:9090)
+	@$(COMPOSE) up -d
+	@$(OBS) up -d
+	@echo "Grafana: http://localhost:$(GRAFANA_PORT)  (painel DuckTail — API)"
+
+observability-down: ## Encerra a stack de observabilidade (os dados ficam nos volumes duck-tail-obs-*)
+	@$(OBS) down
+
+observability-logs: ## Acompanha os logs da stack de observabilidade
+	@$(OBS) logs -f --tail=100
+
+db-stats-reset: ## Zera o pg_stat_statements (Grafana, linha "Consultas"): rode antes de um teste de carga para ver só ele
+	@$(COMPOSE) exec -T pgsql psql -U "${DB_USERNAME}" -d "${DB_DATABASE}" -qtc "SELECT pg_stat_statements_reset()" > /dev/null
+	@echo "pg_stat_statements zerado."
+
+load-test: ## Teste de carga (k6) com as métricas no Grafana. Ex.: make load-test scenario=load|stress|spike|soak VUS=60 DURATION=10m
+	@bash scripts/load-test.sh $(scenario)

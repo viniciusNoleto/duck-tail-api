@@ -1,0 +1,13 @@
+# Página de uma cidade: filhos, categorias e a primeira página de lugares (filtrada por categoria ou não).
+query LocationPage($id: ID!, $categoryId: ID) {
+    location(id: $id) {
+        id name kind placeCount
+        ancestors { id name }
+        children { id name kind placeCount }
+        categories { id name icon placeCount }
+        places(categoryId: $categoryId, first: 20) {
+            edges { node { id name image rating } }
+            pageInfo { hasNextPage endCursor }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 namespace App\Base\Graph;
 
+use App\Base\Observability\QueryLog;
 use Closure;
 use Laudis\Neo4j\Contracts\ClientInterface;
 use Laudis\Neo4j\Contracts\TransactionInterface;
@@ -33,9 +34,15 @@ final class Graph {
      * @return list<array<string, mixed>>
      */
     public function read(string $cypher, array $parameters = []): array {
-        return $this->client->readTransaction(
-            fn(TransactionInterface $transaction) => self::rows($transaction->run($cypher, $parameters))
-        );
+        $started = hrtime(true);
+
+        try {
+            return $this->client->readTransaction(
+                fn(TransactionInterface $transaction) => self::rows($transaction->run($cypher, $parameters))
+            );
+        } finally {
+            QueryLog::record('neo4j', $cypher, QueryLog::since($started));
+        }
     }
 
     /**

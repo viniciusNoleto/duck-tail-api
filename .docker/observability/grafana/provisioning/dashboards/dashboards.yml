@@ -1,0 +1,15 @@
+# Painéis versionados em .docker/observability/grafana/dashboards (JSON). Editar pela interface não
+# persiste: exporte o JSON e substitua o arquivo. Com `disableDeletion`, apagar um JSON não apaga o painel já
+# provisionado: remova-o também pela API (`DELETE /api/dashboards/uid/<uid>`) ou pela UI como admin.
+apiVersion: 1
+
+providers:
+  - name: ducktail
+    folder: DuckTail
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

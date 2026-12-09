@@ -1,0 +1,13 @@
+# Página de um lugar, como o web pede: o campo mais pesado (related, nearby, empresas e passeios em lote).
+query PlaceDetail($id: ID!) {
+    place(id: $id) {
+        id name description latitude longitude image rating ratingCount
+        location { id name kind ancestors { id name } }
+        categories { id name icon }
+        themes { name }
+        related(limit: 10) { reason place { id name image } }
+        nearby(radiusKm: 2) { distanceM place { id name image } }
+        companies { id name kind }
+        tours { id name durationMinutes price currency }
+    }
+}

@@ -1,0 +1,10 @@
+# Perfil do usuário da sessão.
+query Me {
+    me {
+        id name
+        visited { id name }
+        wantsToVisit { id name }
+        itineraries { id title isPublic }
+        following { id name }
+    }
+}

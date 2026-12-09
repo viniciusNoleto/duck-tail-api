@@ -1,0 +1,4 @@
+# "Perto de mim": consulta espacial por ponto e raio.
+query NearbyPlaces($lat: Float!, $lng: Float!) {
+    nearbyPlaces(lat: $lat, lng: $lng, radiusKm: 5) { distanceM place { id name image } }
+}

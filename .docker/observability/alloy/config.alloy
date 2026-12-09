@@ -1,0 +1,185 @@
+// Coleta de logs da stack de observabilidade (docker-compose.observability.yml).
+//
+// 1. Saída (stdout/stderr) de todo container `duck-tail-api-*` → Loki, com os rótulos `container` e `service`.
+// 2. O access log JSON do nginx (.docker/nginx/nginx.conf) vira também um histograma de latência por rota,
+//    status e método, exposto em :12345/metrics e coletado pelo Prometheus como
+//    `loki_process_custom_nginx_request_duration_seconds_{bucket,sum,count}`. É a visão do servidor da
+//    taxa de requisições, dos erros e da latência, com ou sem teste de carga rodando.
+// 3. `storage/logs/laravel*.log` do Laravel (local: LOG_STACK=single grava em arquivo) → Loki, com `level`.
+//    Em produção (LOG_STACK=stderr + JsonFormatter) os mesmos logs chegam pelo item 1.
+// 4. `storage/logs/queries-*.log`: uma linha JSON por consulta SQL ou Cypher (`App\Base\Observability\QueryLog`)
+//    → Loki com `service="queries"` e `db` (postgres | neo4j). A linha "Consultas" do painel "DuckTail — API" lê daqui.
+
+// --- Containers --------------------------------------------------------------------------------------
+
+discovery.docker "api" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "name"
+    values = ["duck-tail-api-"]
+  }
+}
+
+discovery.relabel "api" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "api" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.api.targets
+  relabel_rules = discovery.relabel.api.rules
+  forward_to    = [loki.process.api.receiver]
+}
+
+loki.process "api" {
+  forward_to = [loki.write.default.receiver]
+
+  // Só as linhas do access log (JSON com `request_time`); o error log do nginx passa direto para o Loki.
+  stage.match {
+    selector = "{service=\"nginx\"} |= \"\\\"request_time\\\"\""
+
+    stage.json {
+      expressions = {
+        status       = "",
+        method       = "",
+        uri          = "",
+        request_time = "",
+      }
+    }
+
+    // Rota com cardinalidade baixa: sem ids (`/api/users/12/password` → `/api/users`).
+    stage.regex {
+      source     = "uri"
+      expression = "^(?P<route>/graphql|/up|/api/auth/[a-z/]+|/api/[a-z-]+)"
+    }
+
+    stage.template {
+      source   = "route"
+      template = "{{ if .Value }}{{ .Value }}{{ else }}other{{ end }}"
+    }
+
+    stage.labels {
+      values = {
+        status = "",
+        method = "",
+        route  = "",
+      }
+    }
+
+    stage.metrics {
+      metric.histogram {
+        name        = "nginx_request_duration_seconds"
+        description = "Tempo de resposta das requisições à API, medido pelo nginx (request_time)."
+        source      = "request_time"
+        buckets     = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
+      }
+    }
+
+    // No Loki ficam só `container`/`service`/`stream`: status e rota continuam no JSON (`| json`).
+    stage.label_drop {
+      values = ["status", "method", "route"]
+    }
+  }
+
+  // Laravel em produção (JSON no stderr do php-fpm/scheduler): nível como rótulo.
+  stage.match {
+    selector = "{service=~\"php-fpm|scheduler\"} |= \"\\\"level_name\\\"\""
+
+    stage.json {
+      expressions = { level = "level_name" }
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+}
+
+// --- Arquivo de log do Laravel (local) ----------------------------------------------------------------
+
+local.file_match "laravel" {
+  path_targets = [{
+    "__path__"  = "/var/log/laravel/laravel*.log",
+    "service"   = "laravel",
+    "container" = "duck-tail-api-php",
+  }]
+}
+
+loki.source.file "laravel" {
+  targets       = local.file_match.laravel.targets
+  forward_to    = [loki.process.laravel.receiver]
+  tail_from_end = true
+}
+
+loki.process "laravel" {
+  forward_to = [loki.write.default.receiver]
+
+  // Uma entrada por log (o stack trace de uma exceção vem nas linhas seguintes).
+  stage.multiline {
+    firstline     = "^\\[\\d{4}-\\d{2}-\\d{2}"
+    max_wait_time = "3s"
+  }
+
+  // `[2026-11-26 12:00:00] local.ERROR: …` → level=ERROR
+  stage.regex {
+    expression = "^\\[[^\\]]+\\] \\w+\\.(?P<level>[A-Z]+):"
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+}
+
+// --- Log de consultas (SQL e Cypher) ----------------------------------------------------------------
+
+local.file_match "queries" {
+  path_targets = [{
+    "__path__"  = "/var/log/laravel/queries-*.log",
+    "service"   = "queries",
+    "container" = "duck-tail-api-php",
+  }]
+}
+
+loki.source.file "queries" {
+  targets       = local.file_match.queries.targets
+  forward_to    = [loki.process.queries.receiver]
+  tail_from_end = true
+}
+
+loki.process "queries" {
+  forward_to = [loki.write.default.receiver]
+
+  // `db` como rótulo (dois valores): o painel separa Postgres de Neo4j sem parsear cada linha.
+  stage.json {
+    expressions = { db = "context.db" }
+  }
+
+  stage.labels {
+    values = { db = "" }
+  }
+}
+
+// --- Destino ------------------------------------------------------------------------------------------
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,5 +1,6 @@
 <?php
 
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -22,6 +23,13 @@ return [
 
     // Inclui a mensagem da exceção em `data.message_error` nas respostas 500 (nunca em produção).
     'show_error_message' => (bool)env('SHOW_ERROR_MESSAGE', false),
+
+    // Log de consultas SQL e Cypher (`App\Base\Observability\QueryLog`, canal `queries`), lido pelo Grafana.
+    // Padrão: ligado fora de produção. `min_ms`: só as consultas a partir desse tempo (0 = todas).
+    'query_log' => [
+        'enabled' => (bool)env('QUERY_LOG', env('APP_ENV', 'production') !== 'production'),
+        'min_ms' => (float)env('QUERY_LOG_MIN_MS', 0),
+    ],
 
     /*
     |--------------------------------------------------------------------------
@@ -140,6 +148,16 @@ return [
         'null' => [
             'driver' => 'monolog',
             'handler' => NullHandler::class,
+        ],
+
+        // Uma linha JSON por consulta (`QueryLog`), separada do log da aplicação: num teste de carga são
+        // centenas por segundo. Arquivo por dia, só os últimos QUERY_LOG_DAYS dias.
+        'queries' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/queries.log'),
+            'level' => 'debug',
+            'days' => (int)env('QUERY_LOG_DAYS', 2),
+            'formatter' => JsonFormatter::class,
         ],
 
         'emergency' => [

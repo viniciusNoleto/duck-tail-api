@@ -1,0 +1,8 @@
+# A parte da página de um lugar que depende da sessão.
+query PlaceForUser($id: ID!) {
+    place(id: $id) {
+        id
+        myVisit { date rating }
+        friendsWhoVisited { date rating user { id name } }
+    }
+}

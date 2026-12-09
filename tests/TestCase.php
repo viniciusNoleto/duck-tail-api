@@ -28,6 +28,11 @@ abstract class TestCase extends BaseTestCase {
             $config->set("database.connections.{$connection}.database", $database . '_testing');
         }
 
+        // Uma conexão aberta durante o boot (um provider que chame `DB::listen()`, `DB::connection()`…) ainda
+        // aponta para o banco de desenvolvimento, e o `RefreshDatabase` rodaria o `migrate:fresh` nela. Já
+        // aconteceu: descarta qualquer conexão aberta, e a próxima nasce com o nome `_testing`.
+        $app['db']->purge($connection);
+
         $testing_uri = (string)$config->get('neo4j.testing_uri');
 
         if ($testing_uri === '' || $testing_uri === $config->get('neo4j.uri')) {

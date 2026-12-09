@@ -99,3 +99,13 @@ O nome do teste diz exatamente o que ele prova. Um teste sequencial não se cham
 - Ordem num `describe` por campo GraphQL: formato exato (chaves), validação (dataset → `extensions.key`), regra, `NOT_FOUND`, sessão (`UNAUTHENTICATED`), transação desfeita (nada gravado).
 - Neo4j fora do ar sem mock: aponte `neo4j.uri` para uma porta sem nada e esqueça as instâncias (`app()->forgetInstance(ClientInterface::class)` e `Graph::class`), como em `GraphQLErrorsTest::graphDown()`.
 - A garantia contra N+1 está em `tests/Unit/BatchLoaderTest` (N `load()` → um `fetch`).
+
+- **Nenhuma conexão com o banco no boot.** `DB::listen()` (e qualquer `DB::connection()` num provider) abre a conexão com o nome do `.env` antes de o `TestCase` trocar para `_testing`, e o `RefreshDatabase` roda o `migrate:fresh` nela: isso apagou o banco de desenvolvimento uma vez. O `TestCase` agora faz `purge` da conexão e o `TestDatabaseGuardTest` (Unit, sem `RefreshDatabase`) confere `current_database()`; ouvinte de consulta é `Event::listen(QueryExecuted::class, …)`.
+
+## DuckTail: testes de carga
+
+- `tests/Load` é k6 (JavaScript), fora do Pest e do CI: carga precisa de ambiente estável e não cabe num job de PR. Roda com `make load-test scenario=…` contra a API local, com as métricas no Grafana (rule 10).
+- Perfis em `tests/Load/lib/profiles.js`: `smoke` (antes de tudo), `load` (com thresholds que são o critério de aprovação), `stress`, `spike`, `soak`. O código de saída é o do k6 (99 = threshold estourado).
+- Jornadas só de leitura e ids descobertos no `setup()` (funciona com o grafo do seeder ou o importado). Escrita em teste de carga suja o grafo de desenvolvimento: se um dia entrar, que crie e apague os próprios dados.
+- Cada operação é um arquivo `tests/Load/queries/{Nome}.graphql`; o `LoadTestQueriesTest` valida contra o schema e executa contra o `GraphSeeder`. Consulta nova no k6 = arquivo novo + variáveis no teste.
+- Cada VU tem seu IP em `X-Forwarded-For` (198.18.0.0/15, faixa de benchmark): sem isso o teste mede o rate limit por IP, não a API.
