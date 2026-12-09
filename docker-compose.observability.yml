@@ -112,7 +112,7 @@ services:
   # Conexões e requisições do nginx (`stub_status` na porta interna 8081, `.docker/nginx/conf.d/status.conf`).
   nginx-exporter:
     container_name: duck-tail-obs-nginx-exporter
-    image: nginx/nginx-prometheus-exporter:1.5.3
+    image: nginx/nginx-prometheus-exporter:1.5.4
     restart: unless-stopped
     logging: *default-logging
     command: ["--nginx.scrape-uri=http://duck-tail-api-nginx:8081/stub_status"]
